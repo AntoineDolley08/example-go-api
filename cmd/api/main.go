@@ -13,6 +13,8 @@ import (
 	// Import the pq driver so that it can register itself with the database/sql
 	// package. Note that we alias this import to the blank identifier, to stop the Go
 	// compiler complaining that the package isn't being used.
+	// New import
+	// New import
 	_ "github.com/lib/pq"
 )
 
