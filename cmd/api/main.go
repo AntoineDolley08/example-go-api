@@ -25,7 +25,6 @@ var (
 )
 
 // Update the config struct to hold the SMTP server settings.
-// Update the config struct to hold the SMTP server settings.
 type config struct {
 	port int
 	env  string
@@ -47,9 +46,11 @@ type config struct {
 		password string
 		sender   string
 	}
-	// Add a cors struct and trustedOrigins field with the type []string.
 	cors struct {
 		trustedOrigins []string
+	}
+	jwt struct {
+		secret string // Add a new field to store the JWT signing secret.
 	}
 }
 
@@ -84,6 +85,9 @@ func main() {
 		cfg.cors.trustedOrigins = strings.Fields(val)
 		return nil
 	})
+	// Parse the JWT signing secret from the command-line-flag. Notice that we leave the
+	// default value as the empty string if no flag is provided.
+	flag.StringVar(&cfg.jwt.secret, "jwt-secret", "", "JWT secret")
 	displayVersion := flag.Bool("version", false, "Display version and exit")
 	flag.Parse()
 	if *displayVersion {
