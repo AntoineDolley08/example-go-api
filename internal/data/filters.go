@@ -7,6 +7,8 @@ import (
 	"example-api-go.antoinedolley/internal/validator"
 )
 
+// Filters est reutilise par tous les handlers qui listent des ressources.
+// SortSafelist est une WHITELIST de colonnes autorisees pour le tri.
 type Filters struct {
 	Page         int
 	PageSize     int
@@ -14,6 +16,10 @@ type Filters struct {
 	SortSafelist []string
 }
 
+// Methodes en minuscule (limit, offset) = PRIVEES au package.
+// En Go, la visibilite est determinee par la casse du premier caractere :
+// majuscule = public (exporte), minuscule = prive (package seulement).
+// Pas de keyword public/private/protected comme en Java ou C++.
 func (f Filters) limit() int {
 	return f.PageSize
 }
@@ -22,20 +28,25 @@ func (f Filters) offset() int {
 	return (f.Page - 1) * f.PageSize
 }
 
-// Check that the client-provided Sort field matches one of the entries in our safelist
-// and if it does, extract the column name from the Sort field by stripping the leading
-// hyphen character (if one exists).
+// SAFELIST pour prevenir l'INJECTION SQL dans ORDER BY.
+// Les requetes parametrees ($1, $2) ne supportent PAS les noms de colonnes
+// dynamiques dans ORDER BY — on doit injecter la valeur dans le string SQL.
+// La safelist garantit que seules des valeurs pre-approuvees sont acceptees.
+// Si la valeur n'est pas dans la safelist → panic : c'est un bug du developpeur
+// (la validation dans le handler aurait du rejeter la valeur avant).
 func (f Filters) sortColumn() string {
 	for _, safeValue := range f.SortSafelist {
 		if f.Sort == safeValue {
 			return strings.TrimPrefix(f.Sort, "-")
 		}
 	}
+
+	// panic() et non return error : si on arrive ici, c'est une erreur de logique
+	// interne (ValidateFilters aurait du filtrer avant). Le middleware recoverPanic
+	// captera ce panic et retournera un 500 propre au client.
 	panic("unsafe sort parameter: " + f.Sort)
 }
 
-// Return the sort direction ("ASC" or "DESC") depending on the prefix character of the
-// Sort field.
 func (f Filters) sortDirection() string {
 	if strings.HasPrefix(f.Sort, "-") {
 		return "DESC"
@@ -44,16 +55,17 @@ func (f Filters) sortDirection() string {
 }
 
 func ValidateFilters(v *validator.Validator, f Filters) {
-	// Check that the page and page_size parameters contain sensible values.
 	v.Check(f.Page > 0, "page", "must be greater than zero")
 	v.Check(f.Page <= 10_000_000, "page", "must be a maximum of 10 million")
 	v.Check(f.PageSize > 0, "page_size", "must be greater than zero")
 	v.Check(f.PageSize <= 100, "page_size", "must be a maximum of 100")
-	// Check that the sort parameter matches a value in the safelist.
+	// f.SortSafelist... decompose la slice en arguments variadic pour In().
 	v.Check(validator.In(f.Sort, f.SortSafelist...), "sort", "invalid sort value")
 }
 
-// Define a new Metadata struct for holding the pagination metadata.
+// Metadata est inclus dans les reponses de liste pour la PAGINATION.
+// omitempty sur tous les champs : si totalRecords == 0, on retourne un objet vide
+// plutot qu'un objet avec plein de zeros.
 type Metadata struct {
 	CurrentPage  int `json:"current_page,omitempty"`
 	PageSize     int `json:"page_size,omitempty"`
@@ -62,20 +74,17 @@ type Metadata struct {
 	TotalRecords int `json:"total_records,omitempty"`
 }
 
-// The calculateMetadata() function calculates the appropriate pagination metadata
-// values given the total number of records, current page, and page size values. Note
-// that the last page value is calculated using the math.Ceil() function, which rounds
-// up a float to the nearest integer. So, for example, if there were 12 records in total
-// and a page size of 5, the last page value would be math.Ceil(12/5) = 3.
 func calculateMetadata(totalRecords, page, pageSize int) Metadata {
 	if totalRecords == 0 {
-		// Note that we return an empty Metadata struct if there are no records.
 		return Metadata{}
 	}
+
 	return Metadata{
 		CurrentPage:  page,
 		PageSize:     pageSize,
 		FirstPage:    1,
+		// math.Ceil arrondit vers le haut : 12 records / 5 par page = 2.4 → 3 pages.
+		// Conversion float64 obligatoire car Ceil travaille avec des floats.
 		LastPage:     int(math.Ceil(float64(totalRecords) / float64(pageSize))),
 		TotalRecords: totalRecords,
 	}

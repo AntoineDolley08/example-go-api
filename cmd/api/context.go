@@ -7,26 +7,28 @@ import (
 	"example-api-go.antoinedolley/internal/data"
 )
 
-// Define a custom contextKey type, with the underlying type string.
+// Type personnalise pour les cles de contexte. Pourquoi pas juste string ?
+// Si on utilisait string("user") comme cle, un autre package qui fait aussi
+// context.WithValue(ctx, string("user"), ...) craserait notre valeur.
+// En creant un type DISTINCT contextKey, seul notre package peut creer cette cle.
+// Meme si la valeur sous-jacente est "user", les types differents = cles differentes.
 type contextKey string
 
-// Convert the string "user" to a contextKey type and assign it to the userContextKey
-// constant. We'll use this constant as the key for getting and setting user information
-// in the request context.
 const userContextKey = contextKey("user")
 
-// The contextSetUser() method returns a new copy of the request with the provided
-// User struct added to the context. Note that we use our userContextKey constant as the
-// key.
+// context.WithValue cree un NOUVEAU contexte (les contextes sont immutables en Go).
+// r.WithContext(ctx) cree une nouvelle requete avec ce nouveau contexte.
+// Pattern middleware : on enrichit le contexte a chaque etape de la chaine.
 func (app *application) contextSetUser(r *http.Request, user *data.User) *http.Request {
 	ctx := context.WithValue(r.Context(), userContextKey, user)
 	return r.WithContext(ctx)
 }
 
-// The contextSetUser() retrieves the User struct from the request context. The only
-// time that we'll use this helper is when we logically expect there to be User struct
-// value in the context, and if it doesn't exist it will firmly be an 'unexpected' error.
-// As we discussed earlier in the book, it's OK to panic in those circumstances.
+// TYPE ASSERTION avec le pattern "comma-ok" :
+// Value() retourne interface{}, on doit le convertir en *data.User.
+// .(*data.User) fait la conversion — si le type ne correspond pas, ok = false.
+// panic si !ok car c'est un BUG : le middleware authenticate aurait du placer
+// un User dans le contexte avant que ce code soit appele.
 func (app *application) contextGetUser(r *http.Request) *data.User {
 	user, ok := r.Context().Value(userContextKey).(*data.User)
 	if !ok {

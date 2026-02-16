@@ -9,19 +9,23 @@ import (
 	"time"
 )
 
-// Define a Level type to represent the severity level for a log entry.
+// Type personnalise sur int8 : permet d'attacher des methodes (comme String())
+// et apporte du type safety — on ne peut pas passer un int8 la ou Level est attendu.
 type Level int8
 
-// Initialize constants which represent a specific severity level. We use the iota
-// keyword as a shortcut to assign successive integer values to the constants.
+// iota est un compteur auto-incremente dans un bloc const.
+// LevelInfo = 0, LevelError = 1, LevelFatal = 2, LevelOff = 3.
+// iota reset a 0 a chaque nouveau bloc const.
+// C'est l'equivalent Go des enums dans d'autres langages.
 const (
-	LevelInfo  Level = iota // Has the value 0.
-	LevelError              // Has the value 1.
-	LevelFatal              // Has the value 2.
-	LevelOff                // Has the value 3.
+	LevelInfo  Level = iota
+	LevelError
+	LevelFatal
+	LevelOff
 )
 
-// Return a human-friendly string for the severity level.
+// En implementant String(), Level satisfait implicitement l'interface fmt.Stringer.
+// fmt.Println(LevelInfo) affichera "INFO" au lieu de "0".
 func (l Level) String() string {
 	switch l {
 	case LevelInfo:
@@ -35,17 +39,21 @@ func (l Level) String() string {
 	}
 }
 
-// Define a custom Logger type. This holds the output destination that the log entries
-// will be written to, the minimum severity level that log entries will be written for,
-// plus a mutex for coordinating the writes.
+// sync.Mutex protege l'ecriture concurrente sur out (io.Writer).
+// En Go, les goroutines s'executent en parallele et plusieurs peuvent
+// logger simultanement. Sans mutex, les logs s'entremelenraient :
+// {"level":"IN{"level":"ERROR"...FO"...} → illisible.
+//
+// ZERO VALUE de sync.Mutex : pas besoin d'initialisation.
+// La valeur zero d'un Mutex est deverrouille et pret a l'emploi.
+// C'est pourquoi New() n'initialise pas mu — la zero value suffit.
 type Logger struct {
 	out      io.Writer
 	minLevel Level
 	mu       sync.Mutex
 }
 
-// Return a new Logger instance which writes log entries at or above a minimum severity
-// level to a specific output destination.
+// Retourne un POINTEUR *Logger car le struct sera modifie (mu.Lock/Unlock).
 func New(out io.Writer, minLevel Level) *Logger {
 	return &Logger{
 		out:      out,
@@ -53,9 +61,6 @@ func New(out io.Writer, minLevel Level) *Logger {
 	}
 }
 
-// Declare some helper methods for writing log entries at the different levels. Notice
-// that these all accept a map as the second parameter which can contain any arbitrary
-// 'properties' that you want to appear in the log entry.
 func (l *Logger) PrintInfo(message string, properties map[string]string) {
 	l.print(LevelInfo, message, properties)
 }
@@ -66,17 +71,20 @@ func (l *Logger) PrintError(err error, properties map[string]string) {
 
 func (l *Logger) PrintFatal(err error, properties map[string]string) {
 	l.print(LevelFatal, err.Error(), properties)
-	os.Exit(1) // For entries at the FATAL level, we also terminate the application.
+	os.Exit(1)
 }
 
-// Print is an internal method for writing the log entry.
+// Methode privee (minuscule) : utilisable seulement dans ce package.
 func (l *Logger) print(level Level, message string, properties map[string]string) (int, error) {
-	// If the severity level of the log entry is below the minimum severity for the
-	// logger, then return with no further action.
+	// Optimisation : on quitte tot si le niveau est trop bas.
+	// Evite le travail de serialisation JSON inutile.
 	if level < l.minLevel {
 		return 0, nil
 	}
-	// Declare an anonymous struct holding the data for the log entry.
+
+	// STRUCT ANONYME : on declare et initialise un struct en meme temps.
+	// Utile quand le struct n'est utilise qu'a un seul endroit —
+	// pas besoin de lui donner un nom ni de le definir au niveau du package.
 	aux := struct {
 		Level      string            `json:"level"`
 		Time       string            `json:"time"`
@@ -89,31 +97,32 @@ func (l *Logger) print(level Level, message string, properties map[string]string
 		Message:    message,
 		Properties: properties,
 	}
-	// Include a stack trace for entries at the ERROR and FATAL levels.
+
+	// debug.Stack() retourne la stack trace complete (utile pour debugger).
 	if level >= LevelError {
 		aux.Trace = string(debug.Stack())
 	}
-	// Declare a line variable for holding the actual log entry text.
+
 	var line []byte
-	// Marshal the anonymous struct to JSON and store it in the line variable. If there
-	// was a problem creating the JSON, set the contents of the log entry to be that
-	// plain-text error message instead.
+
 	line, err := json.Marshal(aux)
 	if err != nil {
 		line = []byte(LevelError.String() + ": unable to marshal log message:" + err.Error())
 	}
-	// Lock the mutex so that no two writes to the output destination cannot happen
-	// concurrently. If we don't do this, it's possible that the text for two or more
-	// log entries will be intermingled in the output.
+
+	// mu.Lock() acquiert le mutex : si une autre goroutine l'a deja, on ATTEND.
+	// defer mu.Unlock() garantit la liberation MEME en cas de panic.
+	// Pattern classique : Lock() puis defer Unlock() immediatement apres.
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// Write the log entry followed by a newline.
+
 	return l.out.Write(append(line, '\n'))
 }
 
-// We also implement a Write() method on our Logger type so that it satisfies the
-// io.Writer interface. This writes a log entry at the ERROR level with no additional
-// properties.
+// En implementant Write([]byte) (int, error), Logger satisfait l'interface io.Writer.
+// Cela permet de passer notre Logger partout ou io.Writer est attendu.
+// Utilise par http.Server.ErrorLog qui attend un *log.Logger (dont output = io.Writer).
+// Toute ecriture sur le logger via cette interface sera logguee au niveau ERROR.
 func (l *Logger) Write(message []byte) (n int, err error) {
 	return l.print(LevelError, string(message), nil)
 }

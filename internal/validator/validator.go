@@ -4,46 +4,55 @@ import (
 	"regexp"
 )
 
-// Declare a regular expression for sanity checking the format of email addresses (we'll
-// use this later in the book). If you're interested, this regular expression pattern is
-// taken from https://html.spec.whatwg.org/#valid-e-mail-address. Note: if you're
-// reading this in PDF or EPUB format and cannot see the full pattern, please see the
-// note further down the page.
+// regexp.MustCompile compile la regex au demarrage du programme (init time).
+// "Must" = panic si regex invalide. C'est acceptable ici car une regex invalide
+// est un bug du developpeur, pas une erreur runtime.
+// Variable package-level : compilee une seule fois, reutilisee partout.
 var (
 	EmailRX = regexp.MustCompile("^[a-zA-Z0-9.!#$%&'*+\\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$")
 )
 
-// Define a new Validator type which contains a map of validation errors.
+// Pattern d'accumulation d'erreurs : on collecte TOUTES les erreurs de validation
+// avant de repondre, plutot que de s'arreter a la premiere.
+// La map associe un nom de champ ("email") a un message d'erreur.
 type Validator struct {
 	Errors map[string]string
 }
 
-// New is a helper which creates a new Validator instance with an empty errors map.
+// Go n'a pas de constructeurs comme Java/C++. La convention est une fonction New()
+// qui retourne un POINTEUR (*Validator) car le struct sera modifie (ajout d'erreurs).
+// make(map[string]string) est OBLIGATOIRE : en Go, une map non initialisee est nil
+// et provoquerait un panic a la premiere ecriture (contrairement a Python/JS).
 func New() *Validator {
 	return &Validator{Errors: make(map[string]string)}
 }
 
-// Valid returns true if the errors map doesn't contain any entries.
 func (v *Validator) Valid() bool {
 	return len(v.Errors) == 0
 }
 
-// AddError adds an error message to the map (so long as no entry already exists for
-// the given key).
+// Idiome Go pour verifier l'existence d'une cle dans une map :
+// value, exists := map[key] retourne (valeur, bool).
+// On evite d'ecraser une erreur existante pour garder le premier message.
 func (v *Validator) AddError(key, message string) {
 	if _, exists := v.Errors[key]; !exists {
 		v.Errors[key] = message
 	}
 }
 
-// Check adds an error message to the map only if a validation check is not 'ok'.
 func (v *Validator) Check(ok bool, key, message string) {
 	if !ok {
 		v.AddError(key, message)
 	}
 }
 
-// In returns true if a specific value is in a list of strings.
+// In, Matches, Unique sont des FONCTIONS (pas des methodes sur Validator).
+// En Go, on prefere des fonctions standalone quand le comportement n'est pas
+// lie a un struct specifique — plus reutilisable et testable.
+
+// ...string est un parametre VARIADIC : accepte 0 ou N arguments string.
+// A l'interieur de la fonction, list est une []string (slice).
+// Permet d'appeler : In("comedy", "action", "comedy", "drama")
 func In(value string, list ...string) bool {
 	for i := range list {
 		if value == list[i] {
@@ -53,12 +62,12 @@ func In(value string, list ...string) bool {
 	return false
 }
 
-// Matches returns true if a string value matches a specific regexp pattern.
 func Matches(value string, rx *regexp.Regexp) bool {
 	return rx.MatchString(value)
 }
 
-// Unique returns true if all string values in a slice are unique.
+// Astuce avec map pour detecter les doublons en O(n) :
+// on insere chaque valeur comme cle, puis on compare les tailles.
 func Unique(values []string) bool {
 	uniqueValues := make(map[string]bool)
 	for _, value := range values {

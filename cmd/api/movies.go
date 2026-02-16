@@ -11,45 +11,50 @@ import (
 )
 
 func (app *application) createMovieHandler(w http.ResponseWriter, r *http.Request) {
+	// STRUCT ANONYME pour le parsing du JSON d'entree.
+	// On ne reutilise pas data.Movie directement car les champs d'entree
+	// peuvent differer du modele (pas d'ID, pas de CreatedAt, etc.).
 	var input struct {
 		Title   string       `json:"title"`
 		Year    int32        `json:"year"`
 		Runtime data.Runtime `json:"runtime"`
 		Genres  []string     `json:"genres"`
 	}
+
 	err := app.readJSON(w, r, &input)
 	if err != nil {
 		app.badRequestResponse(w, r, err)
 		return
 	}
-	// Note that the movie variable contains a *pointer* to a Movie struct.
+
+	// POINTEUR &data.Movie{} car Insert() va modifier le struct
+	// (ajouter ID, CreatedAt, Version generes par la DB).
 	movie := &data.Movie{
 		Title:   input.Title,
 		Year:    input.Year,
 		Runtime: input.Runtime,
 		Genres:  input.Genres,
 	}
+
 	v := validator.New()
+
 	if data.ValidateMovie(v, movie); !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	// Call the Insert() method on our movies model, passing in a pointer to the
-	// validated movie struct. This will create a record in the database and update the
-	// movie struct with the system-generated information.
+
 	err = app.models.Movies.Insert(movie)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	// When sending a HTTP response, we want to include a Location header to let the
-	// client know which URL they can find the newly-created resource at. We make an
-	// empty http.Header map and then use the Set() method to add a new Location header,
-	// interpolating the system-generated ID for our new movie in the URL.
+
+	// Header Location : standard REST pour indiquer l'URL de la ressource creee.
+	// Le client peut faire un GET sur cette URL pour recuperer le film.
 	headers := make(http.Header)
 	headers.Set("Location", fmt.Sprintf("/v1/movies/%d", movie.ID))
-	// Write a JSON response with a 201 Created status code, the movie data in the
-	// response body, and the Location header.
+
+	// 201 Created (pas 200 OK) : indique qu'une nouvelle ressource a ete creee.
 	err = app.writeJSON(w, http.StatusCreated, envelope{"movie": movie}, headers)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
@@ -62,9 +67,7 @@ func (app *application) showMovieHandler(w http.ResponseWriter, r *http.Request)
 		app.notFoundResponse(w, r)
 		return
 	}
-	// Call the Get() method to fetch the data for a specific movie. We also need to
-	// use the errors.Is() function to check if it returns a data.ErrRecordNotFound
-	// error, in which case we send a 404 Not Found response to the client.
+
 	movie, err := app.models.Movies.Get(id)
 	if err != nil {
 		switch {
@@ -75,6 +78,7 @@ func (app *application) showMovieHandler(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
+
 	err = app.writeJSON(w, http.StatusOK, envelope{"movie": movie}, nil)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
@@ -87,6 +91,7 @@ func (app *application) updateMovieHandler(w http.ResponseWriter, r *http.Reques
 		app.notFoundResponse(w, r)
 		return
 	}
+
 	movie, err := app.models.Movies.Get(id)
 	if err != nil {
 		switch {
@@ -97,59 +102,66 @@ func (app *application) updateMovieHandler(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	// If the request contains a X-Expected-Version header, verify that the movie
-	// version in the database matches the expected version specified in the header.
+
+	// Header optionnel X-Expected-Version : le client peut specifier la version
+	// qu'il s'attend a modifier. Si elle ne correspond pas, c'est un conflit.
 	if r.Header.Get("X-Expected-Version") != "" {
 		if strconv.FormatInt(int64(movie.Version), 32) != r.Header.Get("X-Expected-Version") {
 			app.editConflictResponse(w, r)
 			return
 		}
 	}
-	// Use pointers for the Title, Year and Runtime fields.
+
+	// PARTIAL UPDATE avec POINTEURS pour distinguer "non fourni" vs "valeur zero" :
+	// - *string nil → le champ n'etait PAS dans le JSON → on ne modifie pas
+	// - *string pointe vers "" → le champ etait dans le JSON avec valeur vide
+	// Sans pointeurs, Title "" et "non fourni" seraient indistinguables
+	// (les deux seraient la zero value de string).
+	// Les slices (Genres) n'ont pas besoin de pointeur : nil slice = absent.
 	var input struct {
 		Title   *string       `json:"title"`
 		Year    *int32        `json:"year"`
 		Runtime *data.Runtime `json:"runtime"`
 		Genres  []string      `json:"genres"`
 	}
-	// Decode the JSON as normal.
+
 	err = app.readJSON(w, r, &input)
 	if err != nil {
 		app.badRequestResponse(w, r, err)
 		return
 	}
-	// If the input.Title value is nil then we know that no corresponding "title" key/
-	// value pair was provided in the JSON request body. So we move on and leave the
-	// movie record unchanged. Otherwise, we update the movie record with the new title
-	// value. Importantly, because input.Title is a now a pointer to a string, we need
-	// to dereference the pointer using the * operator to get the underlying value
-	// before assigning it to our movie record.
+
+	// On applique seulement les champs fournis. *input.Title dereference le pointeur
+	// pour obtenir la valeur string sous-jacente.
 	if input.Title != nil {
 		movie.Title = *input.Title
 	}
-	// We also do the same for the other fields in the input struct.
+
 	if input.Year != nil {
 		movie.Year = *input.Year
 	}
+
 	if input.Runtime != nil {
 		movie.Runtime = *input.Runtime
 	}
+
 	if input.Genres != nil {
-		movie.Genres = input.Genres // Note that we don't need to dereference a slice.
+		movie.Genres = input.Genres
 	}
+
 	v := validator.New()
+
 	if data.ValidateMovie(v, movie); !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
+
 	err = app.models.Movies.Update(movie)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
 
-	// Intercept any ErrEditConflict error and call the new editConflictResponse()
-	// helper.
 	err = app.models.Movies.Update(movie)
 	if err != nil {
 		switch {
@@ -168,14 +180,12 @@ func (app *application) updateMovieHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *application) deleteMovieHandler(w http.ResponseWriter, r *http.Request) {
-	// Extract the movie ID from the URL.
 	id, err := app.readIDParam(r)
 	if err != nil {
 		app.notFoundResponse(w, r)
 		return
 	}
-	// Delete the movie from the database, sending a 404 Not Found response to the
-	// client if there isn't a matching record.
+
 	err = app.models.Movies.Delete(id)
 	if err != nil {
 		switch {
@@ -186,7 +196,7 @@ func (app *application) deleteMovieHandler(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	// Return a 200 OK status code along with a success message.
+
 	err = app.writeJSON(w, http.StatusOK, envelope{"message": "movie successfully deleted"}, nil)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
@@ -194,30 +204,37 @@ func (app *application) deleteMovieHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *application) listMoviesHandler(w http.ResponseWriter, r *http.Request) {
+	// STRUCT EMBEDDING : data.Filters est "integre" dans input.
+	// Les champs de Filters (Page, PageSize, Sort, SortSafelist) sont accessibles
+	// directement : input.Page au lieu de input.Filters.Page.
+	// C'est de la COMPOSITION (pas de l'heritage) : Go n'a pas d'heritage.
 	var input struct {
 		Title  string
 		Genres []string
 		data.Filters
 	}
+
 	v := validator.New()
 	qs := r.URL.Query()
+
 	input.Title = app.readString(qs, "title", "")
 	input.Genres = app.readCSV(qs, "genres", []string{})
 	input.Filters.Page = app.readInt(qs, "page", 1, v)
 	input.Filters.PageSize = app.readInt(qs, "page_size", 20, v)
 	input.Filters.Sort = app.readString(qs, "sort", "id")
 	input.Filters.SortSafelist = []string{"id", "title", "year", "runtime", "-id", "-title", "-year", "-runtime"}
+
 	if data.ValidateFilters(v, input.Filters); !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	// Accept the metadata struct as a return value.
+
 	movies, metadata, err := app.models.Movies.GetAll(input.Title, input.Genres, input.Filters)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	// Include the metadata in the response envelope.
+
 	err = app.writeJSON(w, http.StatusOK, envelope{"movies": movies, "metadata": metadata}, nil)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)

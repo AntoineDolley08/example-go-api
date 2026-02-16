@@ -11,15 +11,18 @@ import (
 	"example-api-go.antoinedolley/internal/validator"
 )
 
-// Define constants for the token scope. For now we just define the scope "activation"
-// but we'll add additional scopes later in the book.
+// Constantes utilisees comme ENUM (Go n'a pas de type enum natif).
+// Definir des constantes evite les fautes de frappe ("activaton" vs "activation")
+// et permet au compilateur de verifier les valeurs dans un switch.
 const (
 	ScopeActivation     = "activation"
 	ScopeAuthentication = "authentication"
 	ScopePasswordReset  = "password-reset"
 )
 
-// Add struct tags to control how the struct appears when encoded to JSON.
+// Seuls Plaintext et Expiry sont visibles en JSON (pour le client).
+// Hash, UserID et Scope sont caches (json:"-") : le client n'a pas besoin
+// de connaitre le hash, et le scope est implicite selon l'endpoint.
 type Token struct {
 	Plaintext string    `json:"token"`
 	Hash      []byte    `json:"-"`
@@ -29,83 +32,90 @@ type Token struct {
 }
 
 func generateToken(userID int64, ttl time.Duration, scope string) (*Token, error) {
-	// Create a Token instance containing the user ID, expiry, and scope information.
-	// Notice that we add the provided ttl (time-to-live) duration parameter to the
-	// current time to get the expiry time?
 	token := &Token{
 		UserID: userID,
 		Expiry: time.Now().Add(ttl),
 		Scope:  scope,
 	}
-	// Initialize a zero-valued byte slice with a length of 16 bytes.
+
+	// make([]byte, 16) alloue une slice de 16 octets initialises a zero.
+	// 16 bytes = 128 bits d'entropie, suffisant pour un token securise.
 	randomBytes := make([]byte, 16)
-	// Use the Read() function from the crypto/rand package to fill the byte slice with
-	// random bytes from your operating system's CSPRNG. This will return an error if
-	// the CSPRNG fails to function correctly.
+
+	// crypto/rand vs math/rand : crypto/rand utilise le CSPRNG de l'OS
+	// (Cryptographically Secure Pseudo-Random Number Generator).
+	// math/rand est PREDICTIBLE (base sur un seed) et ne doit JAMAIS etre
+	// utilise pour la securite. crypto/rand peut echouer si l'OS a un probleme
+	// avec son generateur d'aleatoire (extremement rare).
 	_, err := rand.Read(randomBytes)
 	if err != nil {
 		return nil, err
 	}
-	// Encode the byte slice to a base-32-encoded string and assign it to the token
-	// Plaintext field. This will be the token string that we send to the user in their
-	// welcome email. They will look similar to this:
-	//
-	// # Y3QMGX3PJ3WLRL2YRTQGQ6KRHU
-	//
-	// Note that by default base-32 strings may be padded at the end with the =
-	// character. We don't need this padding character for the purpose of our tokens, so
-	// we use the WithPadding(base32.NoPadding) method in the line below to omit them.
+
+	// base32 encode les bytes en caracteres A-Z et 2-7 uniquement.
+	// Plus lisible que base64 car evite la confusion 0/O, 1/l/I.
+	// Ideal pour les tokens envoyes par email.
+	// WithPadding(NoPadding) supprime les "=" de remplissage a la fin.
 	token.Plaintext = base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(randomBytes)
-	// Generate a SHA-256 hash of the plaintext token string. This will be the value
-	// that we store in the `hash` field of our database table. Note that the
-	// sha256.Sum256() function returns an *array* of length 32, so to make it easier to
-	// work with we convert it to a slice using the [:] operator before storing it.
+
+	// SHA-256 pour stocker le token en DB (et non bcrypt). Pourquoi ?
+	// - Le token fait 128 bits d'aleatoire pur → impossible a brute-forcer
+	// - bcrypt est concu pour les passwords HUMAINS (faible entropie)
+	// - SHA-256 est rapide et suffisant ici car l'entropie est deja elevee
+	// - Si la DB est compromise, l'attaquant ne peut pas retrouver les tokens
+	//
+	// sha256.Sum256() retourne un ARRAY [32]byte (pas une slice).
+	// hash[:] convertit l'array en slice pour stockage en DB.
 	hash := sha256.Sum256([]byte(token.Plaintext))
 	token.Hash = hash[:]
+
 	return token, nil
 }
 
-// Check that the plaintext token has been provided and is exactly 52 bytes long.
 func ValidateTokenPlaintext(v *validator.Validator, tokenPlaintext string) {
 	v.Check(tokenPlaintext != "", "token", "must be provided")
 	v.Check(len(tokenPlaintext) == 26, "token", "must be 26 bytes long")
 }
 
-// Define the TokenModel type.
 type TokenModel struct {
 	DB *sql.DB
 }
 
-// The New() method is a shortcut which creates a new Token struct and then inserts the
-// data in the tokens table.
+// New est un raccourci qui genere ET insere le token en une seule operation.
 func (m TokenModel) New(userID int64, ttl time.Duration, scope string) (*Token, error) {
 	token, err := generateToken(userID, ttl, scope)
 	if err != nil {
 		return nil, err
 	}
+
 	err = m.Insert(token)
 	return token, err
 }
 
-// Insert() adds the data for a specific token to the tokens table.
 func (m TokenModel) Insert(token *Token) error {
 	query := `
 INSERT INTO tokens (hash, user_id, expiry, scope)
 VALUES ($1, $2, $3, $4)`
+
 	args := []interface{}{token.Hash, token.UserID, token.Expiry, token.Scope}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	_, err := m.DB.ExecContext(ctx, query, args...)
 	return err
 }
 
-// DeleteAllForUser() deletes all tokens for a specific user and scope.
+// DeleteAllForUser supprime TOUS les tokens d'un scope pour un user.
+// Appele apres activation ou reset password pour invalider les anciens tokens.
 func (m TokenModel) DeleteAllForUser(scope string, userID int64) error {
 	query := `
 DELETE FROM tokens
 WHERE scope = $1 AND user_id = $2`
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	_, err := m.DB.ExecContext(ctx, query, scope, userID)
 	return err
 }

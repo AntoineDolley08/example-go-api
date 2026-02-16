@@ -11,18 +11,18 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Define a custom ErrDuplicateEmail error.
 var (
 	ErrDuplicateEmail = errors.New("duplicate email")
 )
 
-// Define a User struct to represent an individual user. Importantly, notice how we are
-// using the json:"-" struct tag to prevent the Password and Version fields appearing in
-// any output when we encode it to JSON. Also notice that the Password field uses the
-// custom password type defined below.
-// Declare a new AnonymousUser variable.
+// Variable sentinelle : un User vide utilise comme marqueur pour "pas d'utilisateur".
+// Comparaison par IDENTITE DE POINTEUR (u == AnonymousUser) et non par valeur.
+// Pattern Go pour eviter les nil checks partout : au lieu de passer nil quand
+// il n'y a pas d'utilisateur, on passe AnonymousUser.
 var AnonymousUser = &User{}
 
+// json:"-" sur Password et Version : ces champs ne seront JAMAIS envoyes en JSON.
+// Meme en cas d'erreur de code, le hash du mot de passe ne fuira pas dans une reponse.
 type User struct {
 	ID        int64     `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
@@ -33,35 +33,44 @@ type User struct {
 	Version   int       `json:"-"`
 }
 
-// Check if a User instance is the AnonymousUser.
+// Comparaison par identite de pointeur : u et AnonymousUser pointent-ils
+// vers la meme adresse memoire ? C'est plus fiable que comparer les champs.
 func (u *User) IsAnonymous() bool {
 	return u == AnonymousUser
 }
 
-// Create a custom password type which is a struct containing the plaintext and hashed
-// versions of the password for a user. The plaintext field is a *pointer* to a string,
-// so that we're able to distinguish between a plaintext password not being present in
-// the struct at all, versus a plaintext password which is the empty string "".
+// plaintext est un POINTEUR *string pour distinguer 3 etats :
+//   - nil = pas de mot de passe fourni (ex: update sans changement de password)
+//   - &"" = string vide fournie (erreur de validation)
+//   - &"abc" = mot de passe fourni
+// Avec un string normal, impossible de distinguer "non fourni" vs "vide" (les deux = "").
+// C'est le pattern Go pour les valeurs optionnelles (equivalent de Option/Maybe/null).
 type password struct {
 	plaintext *string
 	hash      []byte
 }
 
-// The Set() method calculates the bcrypt hash of a plaintext password, and stores both
-// the hash and the plaintext versions in the struct.
+// BCRYPT vs SHA pour les mots de passe :
+// bcrypt est LENT PAR DESIGN (ici cost=12, soit 2^12 iterations ≈ 0.3 secondes).
+// Cette lenteur rend le brute force impraticable (des millions d'annees pour tester
+// toutes les combinaisons). SHA256 est RAPIDE (concu pour la performance), donc
+// vulnerable aux attaques par dictionnaire.
+// bcrypt inclut aussi un SALT aleatoire automatiquement dans le hash.
 func (p *password) Set(plaintextPassword string) error {
 	hash, err := bcrypt.GenerateFromPassword([]byte(plaintextPassword), 12)
 	if err != nil {
 		return err
 	}
+	// On stocke le plaintext temporairement pour la validation (longueur, etc.)
+	// mais il ne sera JAMAIS persiste en DB — seul le hash est sauvegarde.
 	p.plaintext = &plaintextPassword
 	p.hash = hash
 	return nil
 }
 
-// The Matches() method checks whether the provided plaintext password matches the
-// hashed password stored in the struct, returning true if it matches and false
-// otherwise.
+// CompareHashAndPassword utilise une comparaison en TEMPS CONSTANT :
+// le temps d'execution est le meme que le password soit correct ou non.
+// Protection contre les timing attacks (deviner le password en mesurant le temps).
 func (p *password) Matches(plaintextPassword string) (bool, error) {
 	err := bcrypt.CompareHashAndPassword(p.hash, []byte(plaintextPassword))
 	if err != nil {
@@ -83,82 +92,86 @@ func ValidateEmail(v *validator.Validator, email string) {
 func ValidatePasswordPlaintext(v *validator.Validator, password string) {
 	v.Check(password != "", "password", "must be provided")
 	v.Check(len(password) >= 8, "password", "must be at least 8 bytes long")
+	// 72 bytes = limite bcrypt. Au-dela, bcrypt tronque silencieusement.
 	v.Check(len(password) <= 72, "password", "must not be more than 72 bytes long")
 }
 
 func ValidateUser(v *validator.Validator, user *User) {
 	v.Check(user.Name != "", "name", "must be provided")
 	v.Check(len(user.Name) <= 500, "name", "must not be more than 500 bytes long")
-	// Call the standalone ValidateEmail() helper.
+
 	ValidateEmail(v, user.Email)
-	// If the plaintext password is not nil, call the standalone
-	// ValidatePasswordPlaintext() helper.
+
+	// Validation conditionnelle grace au pointeur *string :
+	// Si plaintext est nil, le password n'a pas ete fourni (ex: activation d'un user
+	// existant). On skip la validation car on ne change pas le password.
 	if user.Password.plaintext != nil {
 		ValidatePasswordPlaintext(v, *user.Password.plaintext)
 	}
-	// If the password hash is ever nil, this will be due to a logic error in our
-	// codebase (probably because we forgot to set a password for the user). It's a
-	// useful sanity check to include here, but it's not a problem with the data
-	// provided by the client. So rather than adding an error to the validation map we
-	// raise a panic instead.
+
+	// panic() vs error : ici on utilise panic car un hash nil est un BUG dans notre
+	// code (on a oublie d'appeler Set() avant Insert). Ce n'est PAS une erreur client.
+	// En Go : panic = erreur de logique interne, error = probleme attendu.
+	// Le middleware recoverPanic captera ce panic et retournera un 500 proprement.
 	if user.Password.hash == nil {
 		panic("missing password hash for user")
 	}
 }
 
-// Create a UserModel struct which wraps the connection pool.
 type UserModel struct {
 	DB *sql.DB
 }
 
-// Insert a new record in the database for the user. Note that the id, created_at and
-// version fields are all automatically generated by our database, so we use the
-// RETURNING clause to read them into the User struct after the insert, in the same way
-// that we did when creating a movie.
 func (m UserModel) Insert(user *User) error {
 	query := `
 INSERT INTO users (name, email, password_hash, activated)
 VALUES ($1, $2, $3, $4)
 RETURNING id, created_at, version`
+
 	args := []interface{}{user.Name, user.Email, user.Password.hash, user.Activated}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	// If the table already contains a record with this email address, then when we try
-	// to perform the insert there will be a violation of the UNIQUE "users_email_key"
-	// constraint that we set up in the previous chapter. We check for this error
-	// specifically, and return custom ErrDuplicateEmail error instead.
+
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&user.ID, &user.CreatedAt, &user.Version)
 	if err != nil {
 		switch {
+		// Detection de violation de contrainte UNIQUE sur l'email.
+		// On compare le message d'erreur car le driver pq n'expose pas les erreurs
+		// PostgreSQL de facon typee. On convertit en erreur metier ErrDuplicateEmail.
 		case err.Error() == `pq: duplicate key value violates unique constraint "users_email_key"`:
 			return ErrDuplicateEmail
 		default:
 			return err
 		}
 	}
+
 	return nil
 }
 
-// Retrieve the User details from the database based on the user's email address.
-// Because we have a UNIQUE constraint on the email column, this SQL query will only
-// return one record (or none at all, in which case we return a ErrRecordNotFound error).
 func (m UserModel) GetByEmail(email string) (*User, error) {
 	query := `
 SELECT id, created_at, name, email, password_hash, activated, version
 FROM users
 WHERE email = $1`
+
 	var user User
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	err := m.DB.QueryRowContext(ctx, query, email).Scan(
 		&user.ID,
 		&user.CreatedAt,
 		&user.Name,
 		&user.Email,
+		// On scanne directement dans les champs prives du struct password.
+		// Possible car on est dans le meme package (data).
 		&user.Password.hash,
 		&user.Activated,
 		&user.Version,
 	)
+
 	if err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -167,20 +180,18 @@ WHERE email = $1`
 			return nil, err
 		}
 	}
+
 	return &user, nil
 }
 
-// Update the details for a specific user. Notice that we check against the version
-// field to help prevent any race conditions during the request cycle, just like we did
-// when updating a movie. And we also check for a violation of the "users_email_key"
-// constraint when performing the update, just like we did when inserting the user
-// record originally.
+// Update utilise le meme pattern d'optimistic locking que MovieModel.Update().
 func (m UserModel) Update(user *User) error {
 	query := `
 UPDATE users
 SET name = $1, email = $2, password_hash = $3, activated = $4, version = version + 1
 WHERE id = $5 AND version = $6
 RETURNING version`
+
 	args := []interface{}{
 		user.Name,
 		user.Email,
@@ -189,8 +200,10 @@ RETURNING version`
 		user.ID,
 		user.Version,
 	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&user.Version)
 	if err != nil {
 		switch {
@@ -202,14 +215,18 @@ RETURNING version`
 			return err
 		}
 	}
+
 	return nil
 }
 
+// GetForToken retrouve un utilisateur a partir d'un token en clair.
+// Le token envoye par le client est hashe puis compare au hash stocke en DB.
 func (m UserModel) GetForToken(tokenScope, tokenPlaintext string) (*User, error) {
-	// Calculate the SHA-256 hash of the plaintext token provided by the client.
-	// Remember that this returns a byte *array* with length 32, not a slice.
+	// sha256.Sum256() retourne un ARRAY [32]byte (taille fixe, connue a la compilation).
+	// Les arrays Go sont des types VALEUR (copies a l'assignation), contrairement
+	// aux slices qui sont des references. C'est une distinction importante en Go.
 	tokenHash := sha256.Sum256([]byte(tokenPlaintext))
-	// Set up the SQL query.
+
 	query := `
 SELECT users.id, users.created_at, users.name, users.email, users.password_hash, users.activated, users.version
 FROM users
@@ -218,16 +235,17 @@ ON users.id = tokens.user_id
 WHERE tokens.hash = $1
 AND tokens.scope = $2
 AND tokens.expiry > $3`
-	// Create a slice containing the query arguments. Notice how we use the [:] operator
-	// to get a slice containing the token hash, rather than passing in the array (which
-	// is not supported by the pq driver), and that we pass the current time as the
-	// value to check against the token expiry.
+
+	// tokenHash[:] convertit l'array [32]byte en slice []byte.
+	// Necessaire car le driver pq n'accepte pas les arrays, seulement les slices.
+	// [:] cree une slice qui REFERENCE le meme memoire que l'array (pas de copie).
 	args := []interface{}{tokenHash[:], tokenScope, time.Now()}
+
 	var user User
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	// Execute the query, scanning the return values into a User struct. If no matching
-	// record is found we return an ErrRecordNotFound error.
+
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(
 		&user.ID,
 		&user.CreatedAt,
@@ -237,6 +255,7 @@ AND tokens.expiry > $3`
 		&user.Activated,
 		&user.Version,
 	)
+
 	if err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -245,7 +264,7 @@ AND tokens.expiry > $3`
 			return nil, err
 		}
 	}
-	// Return the matching user.
+
 	return &user, nil
 }
 
@@ -254,9 +273,12 @@ func (m UserModel) Get(id int64) (*User, error) {
 SELECT id, created_at, name, email, password_hash, activated, version
 FROM users
 WHERE id = $1`
+
 	var user User
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	err := m.DB.QueryRowContext(ctx, query, id).Scan(
 		&user.ID,
 		&user.CreatedAt,
@@ -266,6 +288,7 @@ WHERE id = $1`
 		&user.Activated,
 		&user.Version,
 	)
+
 	if err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -274,5 +297,6 @@ WHERE id = $1`
 			return nil, err
 		}
 	}
+
 	return &user, nil
 }

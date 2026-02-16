@@ -5,26 +5,33 @@ import (
 	"errors"
 )
 
-// Define a custom ErrRecordNotFound error. We'll return this from our Get() method when
-// looking up a movie that doesn't exist in our database.
+// Erreurs SENTINELLES : des erreurs definies comme variables globales avec errors.New().
+// Elles servent de "constantes d'erreur" comparables avec errors.Is() dans tout le code.
+// C'est le pattern Go standard pour les erreurs previsibles (≠ erreurs inattendues).
+// Equivalent d'exceptions nommees dans d'autres langages (NotFoundError, ConflictError).
 var (
 	ErrRecordNotFound = errors.New("record not found")
 	ErrEditConflict   = errors.New("edit conflict")
 )
 
-// Create a Models struct which wraps the MovieModel. We'll add other models to this,
-// like a UserModel and PermissionModel, as our build progresses.
+// Pattern MODEL REGISTRY : un struct qui centralise tous les modeles de donnees.
+// Sert d'INJECTION DE DEPENDANCES — on cree Models une fois dans main() et on le
+// passe a l'application. Evite les variables globales et facilite le testing
+// (on peut remplacer par des mocks).
 type Models struct {
 	Movies      MovieModel
-	Permissions PermissionModel // Add a new Permissions field.
+	Permissions PermissionModel
 	Tokens      TokenModel
 	Users       UserModel
 }
 
+// Constructeur qui initialise chaque modele avec le MEME *sql.DB.
+// *sql.DB est un CONNECTION POOL (pas une seule connexion) : il est thread-safe
+// et concu pour etre partage entre toutes les goroutines de l'application.
 func NewModels(db *sql.DB) Models {
 	return Models{
 		Movies:      MovieModel{DB: db},
-		Permissions: PermissionModel{DB: db}, // Initialize a new PermissionModel instance.
+		Permissions: PermissionModel{DB: db},
 		Tokens:      TokenModel{DB: db},
 		Users:       UserModel{DB: db},
 	}

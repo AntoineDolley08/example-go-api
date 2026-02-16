@@ -11,24 +11,32 @@ import (
 	"github.com/lib/pq"
 )
 
+// Pattern REPOSITORY : MovieModel encapsule le connection pool *sql.DB.
+// Toutes les operations DB pour les films passent par cette structure.
+// Separation des responsabilites : MovieModel = acces donnees, handlers = logique HTTP.
 type MovieModel struct {
 	DB *sql.DB
 }
 
 type MockMovieModel struct{}
 
+// STRUCT TAGS json:"..." controlent la serialisation JSON :
+// - json:"id" → le champ s'appelle "id" en JSON (pas "ID")
+// - json:"-" → le champ est EXCLU du JSON (CreatedAt invisible dans les reponses)
+// - json:"year,omitempty" → le champ est omis si sa valeur est zero (0, "", nil)
+// Ces tags sont lus par reflection lors de json.Marshal() / json.Unmarshal().
 type Movie struct {
 	ID        int64     `json:"id"`
 	CreatedAt time.Time `json:"-"`
 	Title     string    `json:"title"`
 	Year      int32     `json:"year,omitempty"`
-	// Use the Runtime type instead of int32. Note that the omitempty directive will
-	// still work on this: if the Runtime field has the underlying value 0, then it will
-	// be considered empty and omitted -- and the MarshalJSON() method we just made
-	// won't be called at all.
+	// Runtime utilise notre type personnalise (voir runtime.go).
+	// omitempty fonctionne aussi sur les types custom : si Runtime == 0,
+	// le champ est omis et MarshalJSON() n'est meme pas appele.
 	Runtime Runtime  `json:"runtime,omitempty"`
 	Genres  []string `json:"genres,omitempty"`
-	Version int32    `json:"version"`
+	// Version sert a l'OPTIMISTIC LOCKING (voir methode Update ci-dessous).
+	Version int32 `json:"version"`
 }
 
 func ValidateMovie(v *validator.Validator, movie *Movie) {
@@ -45,18 +53,32 @@ func ValidateMovie(v *validator.Validator, movie *Movie) {
 	v.Check(validator.Unique(movie.Genres), "genres", "must not contain duplicate values")
 }
 
-// The Insert() method accepts a pointer to a movie struct, which should contain the
-// data for the new record.
+// Insert recoit un POINTEUR *Movie car la DB va generer id, created_at et version
+// via RETURNING, et on veut modifier le struct original (pas une copie).
 func (m MovieModel) Insert(movie *Movie) error {
+	// $1, $2, $3, $4 = REQUETES PARAMETREES : protegent contre les injections SQL.
+	// Le driver pq remplace les placeholders par les valeurs de args de facon securisee.
+	// RETURNING permet de recuperer les valeurs generees par la DB en une seule requete.
 	query := `
 INSERT INTO movies (title, year, runtime, genres)
 VALUES ($1, $2, $3, $4)
 RETURNING id, created_at, version`
+
+	// pq.Array() convertit le slice Go []string en type array PostgreSQL (text[]).
+	// PostgreSQL a un type array natif, et le driver pq gere la conversion.
 	args := []interface{}{movie.Title, movie.Year, movie.Runtime, pq.Array(movie.Genres)}
-	// Create a context with a 3-second timeout.
+
+	// context.WithTimeout cree un contexte qui EXPIRE apres 3 secondes.
+	// Si la requete DB depasse ce delai, elle est annulee automatiquement.
+	// Protege contre les requetes qui bloquent indefiniment (DB surchargee, deadlock).
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// defer cancel() est OBLIGATOIRE : libere les ressources du timer du contexte.
+	// Sans ca, le timer continue de tourner en memoire → fuite de ressources.
 	defer cancel()
-	// Use QueryRowContext() and pass the context as the first argument.
+
+	// args... "decompose" la slice en arguments individuels (comme *args en Python
+	// ou ...args en JavaScript). QueryRowContext attend des arguments variadic.
+	// .Scan() ecrit les valeurs RETURNING dans les champs du struct via pointeurs (&).
 	return m.DB.QueryRowContext(ctx, query, args...).Scan(&movie.ID, &movie.CreatedAt, &movie.Version)
 }
 
@@ -64,41 +86,55 @@ func (m MovieModel) Get(id int64) (*Movie, error) {
 	if id < 1 {
 		return nil, ErrRecordNotFound
 	}
-	// Remove the pg_sleep(10) clause.
+
 	query := `
 SELECT id, created_at, title, year, runtime, genres, version
 FROM movies
 WHERE id = $1`
+
 	var movie Movie
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	// Remove &[]byte{} from the first Scan() destination.
+
 	err := m.DB.QueryRowContext(ctx, query, id).Scan(
 		&movie.ID,
 		&movie.CreatedAt,
 		&movie.Title,
 		&movie.Year,
 		&movie.Runtime,
+		// pq.Array(&movie.Genres) convertit l'array PostgreSQL en []string Go.
 		pq.Array(&movie.Genres),
 		&movie.Version,
 	)
+
 	if err != nil {
 		switch {
+		// errors.Is() compare avec une erreur sentinelle en "unwrappant" la chaine d'erreurs.
+		// Contrairement a err == sql.ErrNoRows, errors.Is fonctionne meme si l'erreur
+		// a ete wrappee avec fmt.Errorf("%w", err). Pattern Go 1.13+.
 		case errors.Is(err, sql.ErrNoRows):
 			return nil, ErrRecordNotFound
 		default:
 			return nil, err
 		}
 	}
+
 	return &movie, nil
 }
 
+// OPTIMISTIC LOCKING : au lieu de verrouiller la ligne en DB pendant l'update,
+// on verifie que la version n'a pas change entre le GET et l'UPDATE.
+// WHERE id = $5 AND version = $6 → si un autre utilisateur a modifie entre-temps,
+// la version a change, la clause WHERE ne matche plus, et on recoit sql.ErrNoRows.
+// Plus performant qu'un lock pessimiste car pas de blocage en DB.
 func (m MovieModel) Update(movie *Movie) error {
 	query := `
 UPDATE movies
 SET title = $1, year = $2, runtime = $3, genres = $4, version = version + 1
 WHERE id = $5 AND version = $6
 RETURNING version`
+
 	args := []interface{}{
 		movie.Title,
 		movie.Year,
@@ -107,19 +143,21 @@ RETURNING version`
 		movie.ID,
 		movie.Version,
 	}
-	// Create a context with a 3-second timeout.
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	// Use QueryRowContext() and pass the context as the first argument.
+
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&movie.Version)
 	if err != nil {
 		switch {
+		// sql.ErrNoRows ici signifie que la version a change → conflit d'edition.
 		case errors.Is(err, sql.ErrNoRows):
 			return ErrEditConflict
 		default:
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -127,32 +165,48 @@ func (m MovieModel) Delete(id int64) error {
 	if id < 1 {
 		return ErrRecordNotFound
 	}
+
 	query := `
 DELETE FROM movies
 WHERE id = $1`
-	// Create a context with a 3-second timeout.
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	// Use ExecContext() and pass the context as the first argument.
+
+	// ExecContext (pas QueryRowContext) car on ne lit pas de lignes retournees.
+	// result contient des metadonnees sur l'operation (nombre de lignes affectees).
 	result, err := m.DB.ExecContext(ctx, query, id)
 	if err != nil {
 		return err
 	}
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return err
 	}
+
 	if rowsAffected == 0 {
 		return ErrRecordNotFound
 	}
+
 	return nil
 }
 
-// Update the function signature to return a Metadata struct.
 func (m MovieModel) GetAll(title string, genres []string, filters Filters) ([]*Movie, Metadata, error) {
-	// Update the SQL query to include the window function which counts the total
-	// (filtered) records.
-	// (filtered) records.
+	// WINDOW FUNCTION count(*) OVER() : calcule le total des resultats filtres SANS
+	// requete separee. Une seule requete retourne les lignes paginees + le total.
+	// Beaucoup plus efficace que faire SELECT COUNT(*) + SELECT avec LIMIT/OFFSET.
+	//
+	// to_tsvector/plainto_tsquery : FULL-TEXT SEARCH PostgreSQL.
+	// Convertit le titre en vecteur de mots normalises et cherche les correspondances.
+	// Plus puissant qu'un LIKE car gere les formes flexionnelles et l'insensibilite accent.
+	//
+	// genres @> $2 : operateur PostgreSQL "contient". Verifie que genres contient
+	// TOUS les elements du tableau $2. Ex: {"action","comedy"} @> {"action"} = true.
+	//
+	// fmt.Sprintf pour ORDER BY car les requetes parametrees ($1, $2) ne supportent
+	// PAS les noms de colonnes dynamiques. sortColumn() utilise une safelist pour
+	// prevenir l'injection SQL (voir filters.go).
 	query := fmt.Sprintf(`
 SELECT count(*) OVER(), id, created_at, title, year, runtime, genres, version
 FROM movies
@@ -160,21 +214,31 @@ WHERE (to_tsvector('simple', title) @@ plainto_tsquery('simple', $1) OR $1 = '')
 AND (genres @> $2 OR $2 = '{}')
 ORDER BY %s %s, id ASC
 LIMIT $3 OFFSET $4`, filters.sortColumn(), filters.sortDirection())
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	args := []interface{}{title, pq.Array(genres), filters.limit(), filters.offset()}
+
+	// QueryContext (pas QueryRowContext) car on attend PLUSIEURS lignes.
 	rows, err := m.DB.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, Metadata{}, err // Update this to return an empty Metadata struct.
+		return nil, Metadata{}, err
 	}
+	// defer rows.Close() est CRITIQUE : libere la connexion DB dans le pool.
+	// Sans ca, la connexion reste "occupee" et le pool peut s'epuiser,
+	// bloquant toutes les nouvelles requetes. C'est un pattern obligatoire.
 	defer rows.Close()
-	// Declare a totalRecords variable.
+
 	totalRecords := 0
 	movies := []*Movie{}
+
+	// rows.Next() avance au resultat suivant et retourne false quand il n'y en a plus.
 	for rows.Next() {
 		var movie Movie
+
 		err := rows.Scan(
-			&totalRecords, // Scan the count from the window function into totalRecords.
+			&totalRecords,
 			&movie.ID,
 			&movie.CreatedAt,
 			&movie.Title,
@@ -184,16 +248,20 @@ LIMIT $3 OFFSET $4`, filters.sortColumn(), filters.sortDirection())
 			&movie.Version,
 		)
 		if err != nil {
-			return nil, Metadata{}, err // Update this to return an empty Metadata struct.
+			return nil, Metadata{}, err
 		}
+
 		movies = append(movies, &movie)
 	}
+
+	// rows.Err() verifie s'il y a eu une erreur PENDANT l'iteration
+	// (ex: connexion perdue). rows.Next() peut retourner false a cause
+	// d'une erreur, pas seulement parce qu'il n'y a plus de resultats.
 	if err = rows.Err(); err != nil {
-		return nil, Metadata{}, err // Update this to return an empty Metadata struct.
+		return nil, Metadata{}, err
 	}
-	// Generate a Metadata struct, passing in the total record count and pagination
-	// parameters from the client.
+
 	metadata := calculateMetadata(totalRecords, filters.Page, filters.PageSize)
-	// Include the metadata struct when returning.
+
 	return movies, metadata, nil
 }

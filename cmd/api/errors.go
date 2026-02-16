@@ -5,27 +5,24 @@ import (
 	"net/http"
 )
 
-// The logError() method is a generic helper for logging an error message. Later in the
-// book we'll upgrade this to use structured logging, and record additional information
-// about the request including the HTTP method and URL.
+// Separation LOGGING vs REPONSE CLIENT : logError enregistre le detail technique
+// (pour le developpeur), tandis qu'errorResponse envoie un message generique au
+// client. Principe de securite : ne jamais exposer les details internes.
 func (app *application) logError(r *http.Request, err error) {
-	// Use the PrintError() method to log the error message, and include the current
-	// request method and URL as properties in the log entry.
 	app.logger.PrintError(err, map[string]string{
 		"request_method": r.Method,
 		"request_url":    r.URL.String(),
 	})
 }
 
-// The errorResponse() method is a generic helper for sending JSON-formatted error
-// messages to the client with a given status code. Note that we're using an interface{}
-// type for the message parameter, rather than just a string type, as this gives us
-// more flexibility over the values that we can include in the response.
+// interface{} (ou "any" en Go moderne) accepte N'IMPORTE QUEL type pour message :
+// string, map[string]string, struct, etc. Le marshaler JSON saura encoder chaque type.
+// Cela permet a failedValidationResponse de passer une map d'erreurs par champ,
+// tandis que notFoundResponse passe un simple string.
 func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, status int, message interface{}) {
 	env := envelope{"error": message}
-	// Write the response using the writeJSON() helper. If this happens to return an
-	// error then log it, and fall back to sending the client an empty response with a
-	// 500 Internal Server Error status code.
+	// Graceful degradation : si writeJSON echoue, on envoie un status 500 brut
+	// sans body. Mieux qu'un crash ou une reponse corrompue.
 	err := app.writeJSON(w, status, env, nil)
 	if err != nil {
 		app.logError(r, err)
@@ -33,25 +30,23 @@ func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, st
 	}
 }
 
-// The serverErrorResponse() method will be used when our application encounters an
-// unexpected problem at runtime. It logs the detailed error message, then uses the
-// errorResponse() helper to send a 500 Internal Server Error status code and JSON
-// response (containing a generic error message) to the client.
+// Toutes les fonctions ci-dessous suivent le meme pattern : elles wrappent
+// errorResponse() avec un status code HTTP specifique et un message adapte.
+// Cette centralisation evite la duplication de code dans les handlers.
+// Chaque methode recoit (app *application) : c'est la facon Go de faire
+// de l'injection de dependances (acceder au logger via app.logger).
+
 func (app *application) serverErrorResponse(w http.ResponseWriter, r *http.Request, err error) {
 	app.logError(r, err)
 	message := "the server encountered a problem and could not process your request"
 	app.errorResponse(w, r, http.StatusInternalServerError, message)
 }
 
-// The notFoundResponse() method will be used to send a 404 Not Found status code and
-// JSON response to the client.
 func (app *application) notFoundResponse(w http.ResponseWriter, r *http.Request) {
 	message := "the requested resource could not be found"
 	app.errorResponse(w, r, http.StatusNotFound, message)
 }
 
-// The methodNotAllowedResponse() method will be used to send a 405 Method Not Allowed
-// status code and JSON response to the client.
 func (app *application) methodNotAllowedResponse(w http.ResponseWriter, r *http.Request) {
 	message := fmt.Sprintf("the %s method is not supported for this resource", r.Method)
 	app.errorResponse(w, r, http.StatusMethodNotAllowed, message)
@@ -61,10 +56,14 @@ func (app *application) badRequestResponse(w http.ResponseWriter, r *http.Reques
 	app.errorResponse(w, r, http.StatusBadRequest, err.Error())
 }
 
+// failedValidationResponse envoie 422 avec une MAP d'erreurs par champ :
+// {"error": {"title": "must be provided", "year": "must be greater than 1888"}}
+// C'est possible grace au type interface{} de message dans errorResponse.
 func (app *application) failedValidationResponse(w http.ResponseWriter, r *http.Request, errors map[string]string) {
 	app.errorResponse(w, r, http.StatusUnprocessableEntity, errors)
 }
 
+// 409 Conflict : utilise quand l'optimistic locking detecte une modification concurrente.
 func (app *application) editConflictResponse(w http.ResponseWriter, r *http.Request) {
 	message := "unable to update the record due to an edit conflict, please try again"
 	app.errorResponse(w, r, http.StatusConflict, message)
@@ -80,6 +79,9 @@ func (app *application) invalidCredentialsResponse(w http.ResponseWriter, r *htt
 	app.errorResponse(w, r, http.StatusUnauthorized, message)
 }
 
+// WWW-Authenticate: Bearer indique au client quel schema d'auth utiliser.
+// Les clients HTTP (navigateurs, librairies) interpretent ce header pour
+// savoir comment s'authentifier lors de la prochaine requete.
 func (app *application) invalidAuthenticationTokenResponse(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	message := "invalid or missing authentication token"
@@ -91,6 +93,8 @@ func (app *application) authenticationRequiredResponse(w http.ResponseWriter, r 
 	app.errorResponse(w, r, http.StatusUnauthorized, message)
 }
 
+// 401 vs 403 : 401 = "qui es-tu ?" (pas authentifie), 403 = "je sais qui tu es
+// mais tu n'as pas le droit" (authentifie mais pas autorise).
 func (app *application) inactiveAccountResponse(w http.ResponseWriter, r *http.Request) {
 	message := "your user account must be activated to access this resource"
 	app.errorResponse(w, r, http.StatusForbidden, message)
