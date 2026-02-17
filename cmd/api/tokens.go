@@ -1,3 +1,19 @@
+// =============================================================================
+// [11/21] HANDLERS TOKENS — Authentification JWT et tokens par email
+// Appele par : router [routes.go]
+// Appelle : helpers.go, errors.go, internal/data/users.go, internal/data/tokens.go,
+//           internal/mailer (via app.background), github.com/pascaldekloe/jwt
+// =============================================================================
+// 3 handlers pour la gestion des tokens :
+//   - createAuthenticationTokenHandler  POST /v1/tokens/authentication — login → JWT
+//   - createPasswordResetTokenHandler   POST /v1/tokens/password-reset — token par email
+//   - createActivationTokenHandler      POST /v1/tokens/activation     — renvoie token
+//
+// FLOW D'AUTHENTIFICATION :
+//   Client envoie email+password → createAuthenticationTokenHandler → JWT signe
+//   → Client inclut "Authorization: Bearer <jwt>" dans ses requetes
+//   → middleware authenticate() [middleware.go] verifie le JWT a chaque requete
+
 package main
 
 import (

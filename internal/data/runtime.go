@@ -1,3 +1,10 @@
+// =============================================================================
+// [18/21] TYPE RUNTIME — Type personnalise pour la duree des films
+// Utilise par : Movie struct [internal/data/movies.go]
+// =============================================================================
+// Type custom base sur int32 avec JSON Marshal/Unmarshal personnalise.
+// Illustre les concepts fondamentaux de Go : types custom, receivers, interfaces implicites.
+
 package data
 
 import (

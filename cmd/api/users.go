@@ -1,3 +1,19 @@
+// =============================================================================
+// [10/21] HANDLERS UTILISATEURS — Inscription, activation, reset password
+// Appele par : router [routes.go]
+// Appelle : helpers.go, errors.go, internal/data/users.go, internal/data/tokens.go,
+//           internal/mailer (via app.background)
+// =============================================================================
+// 3 handlers pour le cycle de vie des utilisateurs :
+//   - registerUserHandler        POST /v1/users            — inscription + email
+//   - activateUserHandler        PUT  /v1/users/activated   — activer via token
+//   - updateUserPasswordHandler  PUT  /v1/users/password    — reset password via token
+//
+// FLOW D'INSCRIPTION :
+//   registerUserHandler → cree user (activated=false) → genere token → envoie email
+//   → L'utilisateur recoit l'email avec le token
+//   → activateUserHandler → verifie token → passe activated=true → supprime tokens
+
 package main
 
 import (

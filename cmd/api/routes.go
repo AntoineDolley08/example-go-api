@@ -1,3 +1,22 @@
+// =============================================================================
+// [3/21] ROUTES — Table de routage et assemblage de la chaine de middlewares
+// Appele par : app.serve() [server.go]
+// Appelle : middleware.go (chaine), tous les handlers (movies.go, users.go, tokens.go)
+// =============================================================================
+// Definit TOUTES les routes de l'API et assemble la chaine de middlewares.
+//
+// CHAINE DE MIDDLEWARES (ordre d'execution pour chaque requete) :
+//   requete HTTP entrante
+//     → metrics          — compteurs de requetes et duree [middleware.go]
+//     → recoverPanic     — attrape les panics, retourne 500 [middleware.go]
+//     → enableCORS       — headers CORS + preflight OPTIONS [middleware.go]
+//     → rateLimit        — token bucket per-IP [middleware.go]
+//     → authenticate     — JWT → user dans le contexte [middleware.go + context.go]
+//     → router           — dispatch vers le bon handler
+//       → [requirePermission] (routes protegees seulement) [middleware.go]
+//       → handler [movies.go / users.go / tokens.go / healthcheck.go]
+//   reponse HTTP sortante
+
 package main
 
 import (

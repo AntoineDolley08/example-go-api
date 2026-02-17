@@ -1,3 +1,15 @@
+// =============================================================================
+// [7/21] ERREURS — Reponses d'erreur HTTP centralisees
+// Appele par : tous les handlers et middlewares
+// Appelle : helpers.go (writeJSON), internal/jsonlog (PrintError)
+// =============================================================================
+// Toutes les erreurs HTTP passent par errorResponse() qui les formate en JSON.
+// Chaque helper (notFoundResponse, serverErrorResponse, etc.) wrappe errorResponse
+// avec un status code HTTP et un message specifique.
+//
+// PRINCIPE : logError() enregistre le detail technique (pour le dev),
+// errorResponse() envoie un message generique au client (pas de fuite d'info).
+
 package main
 
 import (

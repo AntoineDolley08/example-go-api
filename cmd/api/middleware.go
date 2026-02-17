@@ -1,3 +1,22 @@
+// =============================================================================
+// [5/21] MIDDLEWARES — Pre/post-traitement de chaque requete HTTP
+// Appele par : app.routes() [routes.go]
+// Appelle : context.go (contextSetUser/GetUser), errors.go (reponses d'erreur),
+//           internal/data (Users.Get, Permissions.GetAllForUser)
+// =============================================================================
+// 7 middlewares qui s'executent dans cet ordre pour chaque requete :
+//
+//   1. metrics()                  — compteurs et duree (expvar + httpsnoop)
+//   2. recoverPanic()             — defer/recover, transforme panic en 500
+//   3. enableCORS()               — headers CORS + preflight OPTIONS
+//   4. rateLimit()                — token bucket per-IP avec mutex
+//   5. authenticate()             — JWT HMAC-SHA256 → user dans le contexte
+//
+// + 3 guards sur les routes protegees :
+//   6. requireAuthenticatedUser() — rejette les anonymes (401)
+//   7. requireActivatedUser()     — rejette les comptes non actives (403)
+//   8. requirePermission()        — verifie permission specifique (403)
+
 package main
 
 import (

@@ -1,3 +1,10 @@
+// =============================================================================
+// [19/21] VALIDATION — Framework de validation avec accumulation d'erreurs
+// Appele par : tous les handlers [cmd/api/] et fonctions Validate*() [internal/data/]
+// =============================================================================
+// Collecte TOUTES les erreurs de validation avant de repondre (pas juste la premiere).
+// Utilise par les handlers via validator.New() → v.Check() → v.Valid().
+
 package validator
 
 import (

@@ -1,3 +1,11 @@
+// =============================================================================
+// [14/21] MODELE UTILISATEURS — Acces base de donnees pour les users
+// Appele par : handlers users [cmd/api/users.go], authenticate middleware [cmd/api/middleware.go]
+// Appelle : PostgreSQL, golang.org/x/crypto/bcrypt, internal/validator
+// =============================================================================
+// Gere les utilisateurs avec hashage bcrypt des mots de passe et optimistic locking.
+// Le type password utilise un pointeur *string pour distinguer "non fourni" vs "vide".
+
 package data
 
 import (

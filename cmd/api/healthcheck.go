@@ -1,3 +1,11 @@
+// =============================================================================
+// [8/21] HEALTHCHECK — Le handler le plus simple (bon premier handler a lire)
+// Appele par : router (GET /v1/healthcheck) [routes.go]
+// Appelle : helpers.go (writeJSON)
+// =============================================================================
+// Endpoint de sante qui retourne le statut du serveur et sa version.
+// Illustre le pattern de base : construire un envelope{} et appeler writeJSON().
+
 package main
 
 import (

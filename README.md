@@ -1,6 +1,10 @@
 # Greenlight API
 
-API REST en Go pour gerer un catalogue de films. Projet construit en suivant le livre [Let's Go Further](https://lets-go-further.alexedwards.net/) d'Alex Edwards.
+> **Projet realise en suivant le livre [Let's Go Further](https://lets-go-further.alexedwards.net/) d'Alex Edwards.**
+> Ce livre est un excellent guide pour apprendre a construire des API REST en Go.
+> Tout le code de ce projet est base sur les patterns et l'architecture du livre.
+
+API REST en Go pour gerer un catalogue de films, avec authentification JWT, rate limiting, CORS, et deploiement production.
 
 ## Stack technique
 

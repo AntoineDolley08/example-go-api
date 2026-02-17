@@ -1,3 +1,10 @@
+// =============================================================================
+// [20/21] LOGGER JSON — Logging structure avec niveaux de severite
+// Appele par : toute l'application via app.logger (initialise dans main.go)
+// =============================================================================
+// Logger thread-safe (sync.Mutex) qui ecrit des logs au format JSON structure.
+// Satisfait l'interface io.Writer pour etre utilise par http.Server.ErrorLog.
+
 package jsonlog
 
 import (

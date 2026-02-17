@@ -1,3 +1,15 @@
+// =============================================================================
+// [6/21] HELPERS — Utilitaires partages par tous les handlers
+// Appele par : tous les handlers (movies.go, users.go, tokens.go, healthcheck.go)
+// Appelle : internal/validator, internal/jsonlog (via app.logger)
+// =============================================================================
+// Fonctions utilitaires reutilisees dans toute la couche HTTP :
+//   - readIDParam()        — extraire l'ID de l'URL (/v1/movies/:id)
+//   - writeJSON()          — serialiser et envoyer une reponse JSON
+//   - readJSON()           — decoder et valider le body JSON d'une requete
+//   - readString/CSV/Int() — lire les query parameters (?page=2&sort=-year)
+//   - background()         — lancer une goroutine trackee par WaitGroup (emails, etc.)
+
 package main
 
 import (

@@ -1,3 +1,16 @@
+// =============================================================================
+// [9/21] HANDLERS FILMS — CRUD complet sur les films
+// Appele par : router [routes.go] (apres requirePermission)
+// Appelle : helpers.go (readJSON, writeJSON, readIDParam), errors.go,
+//           internal/data/movies.go (Insert, Get, Update, Delete, GetAll)
+// =============================================================================
+// 5 handlers pour les operations CRUD :
+//   - createMovieHandler  POST   /v1/movies      — creer un film
+//   - showMovieHandler    GET    /v1/movies/:id   — voir un film
+//   - updateMovieHandler  PATCH  /v1/movies/:id   — modifier (partial update)
+//   - deleteMovieHandler  DELETE /v1/movies/:id   — supprimer un film
+//   - listMoviesHandler   GET    /v1/movies       — lister avec filtres et pagination
+
 package main
 
 import (

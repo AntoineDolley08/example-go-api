@@ -1,3 +1,17 @@
+// =============================================================================
+// [1/21] POINT D'ENTREE — Commencez la lecture ici
+// Appelle : openDB(), data.NewModels() [internal/data/models.go], app.serve() [server.go]
+// =============================================================================
+// Bootstrap de l'application : parsing de la config CLI, connexion DB,
+// initialisation des dependances, puis lancement du serveur HTTP.
+//
+// FLUX DE DEMARRAGE :
+//   main() → flag.Parse()        — lire la config depuis les arguments CLI
+//          → openDB(cfg)         — creer le connection pool PostgreSQL
+//          → data.NewModels(db)  — initialiser tous les modeles [→ voir models.go]
+//          → mailer.New(...)     — configurer le client SMTP [→ voir mailer.go]
+//          → app.serve()         — demarrer le serveur HTTP [→ voir server.go]
+
 package main
 
 import (

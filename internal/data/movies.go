@@ -1,3 +1,11 @@
+// =============================================================================
+// [13/21] MODELE FILMS — Acces base de donnees pour les films
+// Appele par : handlers films [cmd/api/movies.go]
+// Appelle : PostgreSQL via database/sql, internal/validator
+// =============================================================================
+// Repository pattern : MovieModel encapsule toutes les operations SQL sur la table movies.
+// Patterns cles : context timeout, requetes parametrees, optimistic locking, full-text search.
+
 package data
 
 import (

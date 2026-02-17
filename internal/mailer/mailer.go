@@ -1,3 +1,10 @@
+// =============================================================================
+// [21/21] MAILER — Envoi d'emails SMTP avec templates embarques
+// Appele par : background jobs dans users.go et tokens.go [cmd/api/]
+// =============================================================================
+// Envoie des emails via SMTP en utilisant des templates HTML/text embarques
+// dans le binaire via la directive //go:embed (pas de fichiers externes a deployer).
+
 package mailer
 
 import (

@@ -1,3 +1,11 @@
+// =============================================================================
+// [15/21] MODELE TOKENS — Generation et stockage de tokens securises
+// Appele par : handlers tokens et users [cmd/api/tokens.go, cmd/api/users.go]
+// Appelle : crypto/rand, crypto/sha256, encoding/base32
+// =============================================================================
+// Genere des tokens aleatoires (crypto/rand), les encode en base32 (lisible),
+// et stocke leur hash SHA-256 en DB. Le client recoit le plaintext, la DB le hash.
+
 package data
 
 import (

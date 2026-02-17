@@ -1,3 +1,12 @@
+// =============================================================================
+// [4/21] CONTEXTE REQUETE — Stockage de l'utilisateur authentifie
+// Appele par : authenticate() [middleware.go]
+// Utilise par : requireAuthenticatedUser(), requirePermission() [middleware.go],
+//               et tous les handlers qui ont besoin de connaitre l'utilisateur courant
+// =============================================================================
+// Fournit deux helpers pour stocker/recuperer l'utilisateur dans le contexte
+// de la requete HTTP. Le middleware authenticate() ecrit, les handlers lisent.
+
 package main
 
 import (

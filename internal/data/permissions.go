@@ -1,3 +1,12 @@
+// =============================================================================
+// [16/21] MODELE PERMISSIONS — Gestion des droits d'acces
+// Appele par : requirePermission middleware [cmd/api/middleware.go],
+//              registerUserHandler [cmd/api/users.go]
+// Appelle : PostgreSQL (relation many-to-many users ↔ permissions)
+// =============================================================================
+// Gere les permissions via une table de liaison users_permissions.
+// Permissions est un type custom sur []string avec une methode Include().
+
 package data
 
 import (

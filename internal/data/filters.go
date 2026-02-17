@@ -1,3 +1,10 @@
+// =============================================================================
+// [17/21] FILTRES ET PAGINATION — Tri securise et metadonnees de pagination
+// Appele par : listMoviesHandler [cmd/api/movies.go] via MovieModel.GetAll()
+// =============================================================================
+// Fournit la pagination (page, page_size), le tri securise (safelist),
+// et les metadonnees de reponse (total records, last page, etc.).
+
 package data
 
 import (

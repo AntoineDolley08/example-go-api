@@ -1,3 +1,17 @@
+// =============================================================================
+// [2/21] SERVEUR HTTP — Demarrage et arret propre (graceful shutdown)
+// Appele par : main() [main.go]
+// Appelle : app.routes() [routes.go]
+// =============================================================================
+// Configure le serveur HTTP avec ses timeouts, lance l'ecoute des requetes,
+// et orchestre le GRACEFUL SHUTDOWN via les signaux OS (SIGINT, SIGTERM).
+//
+// FLUX D'ARRET :
+//   Signal OS (Ctrl+C / kill)
+//     → srv.Shutdown()   — refuse nouvelles connexions, attend les requetes en cours
+//     → app.wg.Wait()    — attend la fin des goroutines background (emails, etc.)
+//     → programme termine proprement
+
 package main
 
 import (

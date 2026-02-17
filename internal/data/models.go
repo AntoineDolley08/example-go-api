@@ -1,3 +1,11 @@
+// =============================================================================
+// [12/21] REGISTRE DES MODELES — Point d'entree de la couche donnees
+// Appele par : main() [cmd/api/main.go] via data.NewModels(db)
+// Utilise par : tous les handlers via app.models.Movies, app.models.Users, etc.
+// =============================================================================
+// Centralise tous les modeles et definit les erreurs sentinelles partagees.
+// NewModels() initialise chaque modele avec le meme connection pool *sql.DB.
+
 package data
 
 import (
